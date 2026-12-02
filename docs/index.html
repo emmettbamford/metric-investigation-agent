@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metric Investigation Agent: how it works and how to maintain it</title>
+<meta name="description" content="An AI agent that explains why a product metric moved, with evidence. A guide to how it works and how to maintain it.">
+<style>
+  :root {
+    --bg: #fcfcfb; --surface: #f4f3f0; --border: #e3e2de;
+    --ink: #0b0b0b; --ink-2: #52514e; --ink-3: #75746f;
+    --accent: #2a78d6; --accent-soft: #e8f1fc;
+    --good: #0b7a3e; --warn: #a15c00;
+    --code-bg: #f1f0ec;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --surface: #1f1f1d; --border: #34332f;
+      --ink: #f0efec; --ink-2: #c3c2b7; --ink-3: #9a998f;
+      --accent: #5b9ced; --accent-soft: #1c2a3b;
+      --good: #4cc27f; --warn: #e0a33b;
+      --code-bg: #232321;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.65 var(--sans); }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  .layout { display: grid; grid-template-columns: 230px minmax(0, 760px); gap: 56px; max-width: 1100px; margin: 0 auto; padding: 48px 28px 96px; }
+  nav.toc { position: sticky; top: 32px; align-self: start; font-size: 14px; }
+  nav.toc .label { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 10px; }
+  nav.toc ol { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+  nav.toc li { counter-increment: s; margin: 0 0 6px; }
+  nav.toc li a { color: var(--ink-2); text-decoration: none; display: block; padding: 2px 0 2px 10px; border-left: 2px solid transparent; }
+  nav.toc li a::before { content: counter(s) ". "; color: var(--ink-3); }
+  nav.toc li a:hover { color: var(--ink); border-left-color: var(--border); }
+  nav.toc .repo { display: inline-block; margin-top: 18px; font-size: 13px; }
+  header.hero { margin-bottom: 40px; }
+  .eyebrow { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+  h1 { font-size: 40px; line-height: 1.15; margin: 8px 0 14px; letter-spacing: -.02em; }
+  .lede { font-size: 19px; color: var(--ink-2); margin: 0 0 22px; }
+  h2 { font-size: 26px; margin: 64px 0 12px; letter-spacing: -.01em; padding-top: 8px; }
+  h3 { font-size: 18px; margin: 32px 0 8px; }
+  p, li { color: var(--ink); }
+  .muted { color: var(--ink-2); }
+  code { font-family: var(--mono); font-size: .88em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font: 13.5px/1.55 var(--mono); }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .phases { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 8px 0 0; }
+  .phase { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--surface); }
+  .phase .n { font-size: 12px; color: var(--ink-3); }
+  .phase .t { font-weight: 600; font-size: 15px; margin: 2px 0 6px; }
+  .pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; }
+  .pill.done { color: var(--good); } .pill.next { color: var(--warn); } .pill.plan { color: var(--ink-3); }
+  .callout { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 20px 0; }
+  .callout p { margin: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; margin: 14px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { font-weight: 600; color: var(--ink-2); font-size: 13px; }
+  td code { white-space: nowrap; }
+  .verdicts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 14px 0; }
+  .verdict { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .verdict b { font-family: var(--mono); font-size: 14px; }
+  .verdict p { margin: 4px 0 0; font-size: 14.5px; color: var(--ink-2); }
+  figure { margin: 22px 0; }
+  figcaption { font-size: 13.5px; color: var(--ink-2); margin-top: 8px; }
+  svg text { font-family: var(--sans); }
+  .recipe { border: 1px solid var(--border); border-radius: 10px; padding: 4px 18px 10px; margin: 16px 0; }
+  .recipe h3 { margin-top: 16px; }
+  .recipe ol { padding-left: 20px; }
+  .recipe li { margin-bottom: 6px; }
+  .formula { font-family: var(--mono); font-size: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin: 12px 0; line-height: 1.8; }
+  dl.glossary dt { font-weight: 600; margin-top: 12px; }
+  dl.glossary dd { margin: 2px 0 0; color: var(--ink-2); }
+  footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--border); font-size: 13.5px; color: var(--ink-3); }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; gap: 0; padding-top: 28px; }
+    nav.toc { position: static; margin-bottom: 28px; }
+    .phases { grid-template-columns: repeat(2, 1fr); }
+    .verdicts { grid-template-columns: 1fr; }
+    h1 { font-size: 32px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc" aria-label="Contents">
+    <div class="label">Contents</div>
+    <ol>
+      <li><a href="#what">What it does</a></li>
+      <li><a href="#how">How it works</a></li>
+      <li><a href="#map">Repo map</a></li>
+      <li><a href="#data">Data and scenarios</a></li>
+      <li><a href="#decompose">The core idea: decomposition</a></li>
+      <li><a href="#run">Running it</a></li>
+      <li><a href="#maintain">Maintaining it</a></li>
+      <li><a href="#guardrails">Guardrails</a></li>
+      <li><a href="#roadmap">Roadmap</a></li>
+      <li><a href="#glossary">Glossary</a></li>
+    </ol>
+    <a class="repo" href="https://github.com/emmettbamford/metric-investigation-agent">View the code on GitHub &rarr;</a>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <div class="eyebrow">Project guide</div>
+      <h1>Metric Investigation Agent</h1>
+      <p class="lede">Ask why a product metric moved. Get back a verdict, the segment responsible, and the evidence, with every number traced to a query that produced it.</p>
+      <div class="phases" role="list">
+        <div class="phase" role="listitem"><div class="n">Phase 1</div><div class="t">Data and tools</div><span class="pill done">Done</span></div>
+        <div class="phase" role="listitem"><div class="n">Phase 2</div><div class="t">Claude agent</div><span class="pill done">Built</span></div>
+        <div class="phase" role="listitem"><div class="n">Phase 3</div><div class="t">Evaluation</div><span class="pill next">Next</span></div>
+        <div class="phase" role="listitem"><div class="n">Phase 4</div><div class="t">Production</div><span class="pill plan">Planned</span></div>
+      </div>
+    </header>
+
+    <section id="what">
+      <h2>What it does</h2>
+      <p>When a dashboard number moves unexpectedly, an analyst works through the same checklist: is the data even right, did something ship, and which users does the change come from? This agent does that work. Given a question such as <em>"Daily active users dropped on June 17. What happened?"</em>, it investigates and returns one of four verdicts:</p>
+      <div class="verdicts">
+        <div class="verdict"><b>data_issue</b><p>The data does not reflect reality: missing, late, duplicated or broken data.</p></div>
+        <div class="verdict"><b>real_change</b><p>Behavior or the user base really changed: a bug, a pricing change, a launch, a mix shift.</p></div>
+        <div class="verdict"><b>expected</b><p>A normal seasonal or calendar pattern that needs no action.</p></div>
+        <div class="verdict"><b>inconclusive</b><p>The evidence does not support any verdict with reasonable confidence.</p></div>
+      </div>
+      <div class="callout"><p><strong>Design rule:</strong> calculations happen in code; the model only decides where to look. Claude chooses which checks to run, but every number in its report comes from a deterministic tool. That makes the agent trustworthy and, just as important, testable.</p></div>
+    </section>
+
+    <section id="how">
+      <h2>How it works</h2>
+      <figure>
+        <svg viewBox="0 0 760 300" width="100%" role="img" aria-labelledby="archTitle archDesc">
+          <title id="archTitle">Architecture</title>
+          <desc id="archDesc">A question goes to Claude. Claude repeatedly calls tools, which query a local DuckDB warehouse and return JSON. When Claude has enough evidence it returns a structured report.</desc>
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="var(--ink-3)"/>
+            </marker>
+          </defs>
+          <!-- boxes -->
+          <g fill="var(--surface)" stroke="var(--border)" stroke-width="1.5">
+            <rect x="10" y="40" width="150" height="70" rx="10"/>
+            <rect x="230" y="40" width="200" height="70" rx="10" fill="var(--accent-soft)" stroke="var(--accent)"/>
+            <rect x="230" y="190" width="200" height="80" rx="10"/>
+            <rect x="510" y="190" width="240" height="80" rx="10"/>
+            <rect x="510" y="40" width="240" height="70" rx="10"/>
+          </g>
+          <g fill="var(--ink)" font-size="15" font-weight="600" text-anchor="middle">
+            <text x="85" y="72">Question</text>
+            <text x="330" y="72">Claude (Opus 5.5)</text>
+            <text x="330" y="222">Tools</text>
+            <text x="630" y="222">DuckDB warehouse</text>
+            <text x="630" y="72">InvestigationReport</text>
+          </g>
+          <g fill="var(--ink-2)" font-size="12.5" text-anchor="middle">
+            <text x="85" y="93">"Why did DAU drop?"</text>
+            <text x="330" y="93">decides where to look</text>
+            <text x="330" y="243">mia/tools.py: does the math</text>
+            <text x="330" y="260">returns JSON</text>
+            <text x="630" y="243">users, daily activity,</text>
+            <text x="630" y="260">pipeline runs, change log</text>
+            <text x="630" y="93">verdict, segment, evidence</text>
+          </g>
+          <!-- arrows -->
+          <g stroke="var(--ink-3)" stroke-width="1.6" fill="none" marker-end="url(#arrow)">
+            <path d="M160,75 L226,75"/>
+            <path d="M300,110 L300,186"/>
+            <path d="M360,190 L360,114"/>
+            <path d="M430,230 L506,230"/>
+            <path d="M430,75 L506,75"/>
+          </g>
+          <g fill="var(--ink-3)" font-size="12" text-anchor="middle">
+            <text x="262" y="152">tool call</text>
+            <text x="405" y="152">result</text>
+            <text x="468" y="222">SQL</text>
+            <text x="468" y="67">final reply</text>
+          </g>
+          <text x="330" y="22" fill="var(--ink-3)" font-size="12" text-anchor="middle">repeats until it has enough evidence (max 25 replies)</text>
+        </svg>
+        <figcaption>The loop runs on your machine. Claude sees only each tool's JSON output, never the database itself.</figcaption>
+      </figure>
+      <p>Each investigation is a loop driven by the Anthropic Python SDK's <strong>tool runner</strong>:</p>
+      <ol>
+        <li>Claude reads the question and the system prompt, which defines the verdicts and a sensible order: confirm the movement, check data health, check the change log, then split by segments.</li>
+        <li>It asks for a tool call, for example <code>check_data_health("2026-06-17", "2026-06-17")</code>.</li>
+        <li>The runner executes the Python function locally and sends the JSON result back.</li>
+        <li>Claude decides the next step. When one explanation accounts for most of the change and the obvious alternatives are ruled out, it stops.</li>
+        <li>Its final reply must match the <code>InvestigationReport</code> schema (enforced by structured outputs), so the result is always machine-readable.</li>
+      </ol>
+    </section>
+
+    <section id="map">
+      <h2>Repo map</h2>
+      <table>
+        <thead><tr><th>File</th><th>What it holds</th><th>Touch it when you want to&hellip;</th></tr></thead>
+        <tbody>
+          <tr><td><code>mia/scenarios.py</code></td><td>Planted incidents and their correct answers (the answer key)</td><td>add or change a test scenario</td></tr>
+          <tr><td><code>mia/generate.py</code></td><td>Seeded generator that builds <code>data/warehouse.duckdb</code></td><td>change the synthetic data or plant a new incident</td></tr>
+          <tr><td><code>mia/metrics.py</code></td><td>Metric registry: governed definitions and allowed dimensions</td><td>add a metric or a dimension</td></tr>
+          <tr><td><code>mia/tools.py</code></td><td><code>InvestigationTools</code>: every calculation the agent can request</td><td>add a capability or fix a calculation</td></tr>
+          <tr><td><code>mia/agent.py</code></td><td>Tool wrappers for Claude, system prompt, report schema, run loop, model settings</td><td>change the model, prompt, report or limits</td></tr>
+          <tr><td><code>notebooks/01_data_and_tools.ipynb</code></td><td>Data walkthrough and scenario checks. No API calls</td><td>confirm the tools still find every planted cause</td></tr>
+          <tr><td><code>notebooks/02_agent.ipynb</code></td><td>Runs the agent and shows its steps, report and cost</td><td>watch the agent work, or try a change</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="data">
+      <h2>Data and planted scenarios</h2>
+      <p>The warehouse is synthetic but shaped like a developer-tool company: about 21,000 users and 370,000 user-day activity rows from May to October 2026, with platforms, plans, acquisition channels, app versions and company sizes. It is generated from a fixed seed, so every run produces identical data.</p>
+      <p>Five incidents are planted on purpose. Because we know the true cause of each, they double as the test set for the agent.</p>
+      <table>
+        <thead><tr><th>ID</th><th>Question the agent gets</th><th>True cause</th><th>Verdict</th></tr></thead>
+        <tbody>
+          <tr><td>S1</td><td>DAU dropped on June 17</td><td>Half of macOS rows failed to load, but the pipeline reported success</td><td><code>data_issue</code></td></tr>
+          <tr><td>S2</td><td>Agent conversations per user fell from Aug 12</td><td>A release broke Agent Mode on Linux until the next release fixed it</td><td><code>real_change</code></td></tr>
+          <tr><td>S3</td><td>Activation collapsed for Sept 15&ndash;17 signups</td><td>A launch brought low-intent signups; each channel's own rate did not change</td><td><code>real_change</code> (mix)</td></tr>
+          <tr><td>S4</td><td>AI credits dropped in early October</td><td>The free plan's credit allowance was halved on Oct 1</td><td><code>real_change</code></td></tr>
+          <tr><td>S5</td><td>DAU down the week of June 29</td><td>US holiday week: an even dip everywhere, with clean data</td><td><code>expected</code></td></tr>
+        </tbody>
+      </table>
+      <p class="muted">The answer key lives in <code>mia/scenarios.py</code>. The agent is only ever given each scenario's neutral <code>prompt</code>; never pass it the <code>expected</code> block.</p>
+    </section>
+
+    <section id="decompose">
+      <h2>The core idea: decomposition</h2>
+      <p>Most of the agent's reasoning rests on one tool, <code>decompose_change</code>. It compares two periods and attributes the change to the segments of one dimension (platform, plan, channel and so on). How it does that depends on the metric's kind.</p>
+      <h3>Count metrics (DAU, AI credits)</h3>
+      <p>Each segment's change in average daily value, and its <strong>share of the change</strong>. Then <strong>lift</strong> compares that share with the segment's share of the baseline:</p>
+      <div class="formula">lift = share of change &divide; share of baseline</div>
+      <p>Lift near 1 for every segment means the change is broad-based, like a holiday (S5). A lift well above 1 means a segment is over-represented in the change, like the free plan in S4.</p>
+      <h3>Ratio metrics (conversations per user, activation rate)</h3>
+      <p>A ratio can move for two different reasons: a segment's own value changed (<strong>rate effect</strong>), or the mix of segments changed (<strong>mix effect</strong>). For segment <code>i</code> with weight <code>w</code> (its share of the denominator) and value <code>r</code>, comparing baseline <code>a</code> with comparison <code>b</code>:</p>
+      <div class="formula">
+        rate effect<sub>i</sub> = avg(w<sub>a</sub>, w<sub>b</sub>) &times; (r<sub>b</sub> &minus; r<sub>a</sub>)<br>
+        mix effect<sub>i</sub> &nbsp;= (w<sub>b</sub> &minus; w<sub>a</sub>) &times; (avg(r<sub>a</sub>, r<sub>b</sub>) &minus; overall average)<br>
+        &Sigma; (rate + mix) = the overall change, exactly
+      </div>
+      <p>This separation is what tells S2 and S3 apart. In S2, Linux users genuinely used Agent Mode less: almost all rate effect. In S3, nobody activated worse; a flood of launch signups simply changed who was in the cohort: almost all mix effect. Without this split, both look like "the number went down".</p>
+      <div class="callout"><p><strong>Watch out:</strong> a segment that exists in only one period (for example, a brand-new app version) always shows up as pure mix, because it has no baseline value to compare. The tool adds a note when this happens; compare that segment's value with the others to judge it.</p></div>
+    </section>
+
+    <section id="run">
+      <h2>Running it</h2>
+      <p>Needs Python 3.10 or newer. The project uses <a href="https://docs.astral.sh/uv/">uv</a> to manage Python.</p>
+<pre><code>git clone https://github.com/emmettbamford/metric-investigation-agent.git
+cd metric-investigation-agent
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+.venv/bin/jupyter lab</code></pre>
+      <ul>
+        <li><strong>Notebook 01</strong> rebuilds the warehouse (about a second) and asserts that the tools alone find each planted cause. It is free to run: no API calls.</li>
+        <li><strong>Notebook 02</strong> runs the agent. It needs an <code>ANTHROPIC_API_KEY</code> from the <a href="https://console.anthropic.com">Claude Console</a>, which is billed separately from a Claude Pro subscription. Each investigation costs cents and prints its exact token usage and cost. Running all five scenarios is off by default (<code>RUN_ALL = False</code>).</li>
+      </ul>
+<pre><code># add your key once (never commit it, never paste it into notebooks)
+echo 'export ANTHROPIC_API_KEY=your-key-here' &gt;&gt; ~/.zshrc</code></pre>
+    </section>
+
+    <section id="maintain">
+      <h2>Maintaining it</h2>
+      <p>Recipes for the changes you are most likely to make. After any change, re-run notebook 01: if its assertions still pass, the foundation is intact.</p>
+
+      <div class="recipe">
+        <h3>Add a metric</h3>
+        <ol>
+          <li>Add a <code>Metric(...)</code> entry in <code>mia/metrics.py</code>: a <code>kind</code> (<code>count</code> or <code>ratio</code>), a <code>source</code> view, a <code>date_column</code>, a SQL <code>numerator</code> (and <code>denominator</code> for ratios), an optional <code>filter</code>, and its allowed <code>dimensions</code>.</li>
+          <li>Make sure numerator and denominator are <strong>additive across segments</strong> (sums or counts of rows), or the decomposition will not add up. Distinct counts are additive here only because each user-day belongs to one segment.</li>
+          <li>Plot it in notebook 01 and run <code>decompose_change</code> on a period you understand to check it behaves.</li>
+        </ol>
+      </div>
+
+      <div class="recipe">
+        <h3>Add a dimension</h3>
+        <ol>
+          <li>Expose the column in the <code>activity_enriched</code> or <code>user_activation</code> view (<code>VIEWS_SQL</code> in <code>mia/generate.py</code>), generating the data if needed.</li>
+          <li>Add the column name to <code>ACTIVITY_DIMENSIONS</code> or <code>USER_DIMENSIONS</code> in <code>mia/metrics.py</code>. Tools reject any dimension not on these lists, which also protects against SQL injection.</li>
+          <li>Mention it in the <code>decompose_change</code> docstring in <code>mia/agent.py</code> so Claude knows it exists.</li>
+        </ol>
+      </div>
+
+      <div class="recipe">
+        <h3>Add a tool</h3>
+        <ol>
+          <li>Write a method on <code>InvestigationTools</code> in <code>mia/tools.py</code> that validates its inputs, does the calculation, and returns a JSON-friendly dict (pass it through <code>_clean</code>).</li>
+          <li>Test it directly in notebook 01, without the LLM.</li>
+          <li>Wrap it in <code>make_tools()</code> in <code>mia/agent.py</code> with <code>@beta_tool</code>. The function's docstring and <code>Args:</code> section become the description Claude reads, so write them for a smart colleague who has never seen the code. Add it to the returned list.</li>
+          <li>If it changes how investigations should go, update <code>SYSTEM_PROMPT</code>.</li>
+        </ol>
+      </div>
+
+      <div class="recipe">
+        <h3>Plant a new scenario</h3>
+        <ol>
+          <li>Add its parameters (dates, segments, effect size) at the top of <code>mia/scenarios.py</code>.</li>
+          <li>Implement the effect in <code>simulate_activity()</code> (behavior) or <code>apply_partial_load()</code> (data problems) in <code>mia/generate.py</code>, and add any change-log entries in <code>make_change_log()</code>.</li>
+          <li>Add a <code>SCENARIOS</code> entry: a neutral <code>prompt</code> that does not give away the answer, the metric, both periods, and the <code>expected</code> verdict and segment.</li>
+          <li>Add a check in notebook 01 proving the tools can find it. If they cannot, the agent will not either.</li>
+          <li>Re-run all existing checks: a new incident can overlap an old one's comparison window.</li>
+        </ol>
+      </div>
+
+      <div class="recipe">
+        <h3>Change the model, effort or limits</h3>
+        <ol>
+          <li>Edit the constants at the top of <code>mia/agent.py</code>: <code>MODEL</code>, <code>EFFORT</code> (<code>low</code> to <code>max</code>), <code>MAX_ITERATIONS</code>, <code>MAX_TOKENS</code>. Update <code>PRICE_PER_MTOK</code> if you change models, so cost reporting stays accurate.</li>
+          <li>Lower effort or a smaller model is cheaper and faster but may skip checks. Compare on all five scenarios before keeping a change; that is what phase 3's eval is for.</li>
+        </ol>
+      </div>
+
+      <div class="recipe">
+        <h3>Debug a bad investigation</h3>
+        <ol>
+          <li>Look at the steps: <code>pd.DataFrame(trace_rows(result.trace))</code> lists every tool call and its inputs, and <code>result.trace[i].output</code> holds the exact JSON Claude saw.</li>
+          <li>Ask which kind of failure it is. <strong>Wrong tool output</strong>: fix <code>tools.py</code> and add a notebook 01 check. <strong>Right outputs, wrong conclusion</strong>: improve the system prompt or a tool description. <strong>Gave up or looped</strong>: check for tool errors in the trace, which often means a confusing input format.</li>
+          <li>Change one thing at a time and re-run the same scenario. Agents vary between runs, so judge a change on several runs, not one.</li>
+        </ol>
+      </div>
+
+      <div class="recipe">
+        <h3>Update dependencies</h3>
+        <ol>
+          <li><code>uv pip install --python .venv/bin/python -U -r requirements.txt</code>, then re-run both notebooks.</li>
+          <li>The tool runner is a beta feature of the Anthropic SDK; if an upgrade breaks it, read the SDK changelog before changing code.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="guardrails">
+      <h2>Guardrails</h2>
+      <ul>
+        <li><strong>Read-only data:</strong> the warehouse is opened read-only with external file access disabled.</li>
+        <li><strong>Constrained SQL:</strong> <code>run_readonly_sql</code> accepts one <code>SELECT</code>, blocks write and file-reading keywords, caps rows at 1,000 and times out after 10 seconds.</li>
+        <li><strong>Validated inputs:</strong> metrics and dimensions must come from the registry; dates must be ISO dates.</li>
+        <li><strong>Bounded runs:</strong> at most 25 model replies per investigation; every tool call is logged with timing.</li>
+        <li><strong>Refusal fallback:</strong> if the model declines a turn on safety grounds, the API retries it on a fallback model instead of failing.</li>
+        <li><strong>Secrets:</strong> the API key lives in your shell environment only. <code>.gitignore</code> excludes <code>.venv/</code> and <code>data/</code>.</li>
+      </ul>
+    </section>
+
+    <section id="roadmap">
+      <h2>Roadmap</h2>
+      <h3>Phase 3: evaluation</h3>
+      <ul>
+        <li>Run each scenario several times and score verdict, segment and effect type against the answer key.</li>
+        <li>Grounding check: every number in the report's evidence must appear in a recorded tool output.</li>
+        <li>Track tool calls and cost per investigation. Iterate on the prompt and tools, and report scores before and after.</li>
+      </ul>
+      <h3>Phase 4: production</h3>
+      <ul>
+        <li>Swap DuckDB for BigQuery and the hand-written registry for dbt or Dataform models and their metadata. Tool interfaces stay the same.</li>
+        <li>Trigger investigations from a scheduled anomaly detector; post reports to Slack with the SQL attached.</li>
+        <li>Run the scenario eval in CI so prompt or tool changes cannot silently reduce accuracy.</li>
+      </ul>
+    </section>
+
+    <section id="glossary">
+      <h2>Glossary</h2>
+      <dl class="glossary">
+        <dt>Agent</dt><dd>A model that works in a loop, choosing its own next action (here, a tool call) until the task is done.</dd>
+        <dt>Tool use</dt><dd>Claude asks for a named function with arguments; your code runs it and returns the result.</dd>
+        <dt>Tool runner</dt><dd>The Anthropic SDK helper that runs that loop for you: send, execute requested tools, send results back, repeat.</dd>
+        <dt>Structured outputs</dt><dd>Constraining the final reply to a JSON schema, here <code>InvestigationReport</code>, so it can be parsed and scored reliably.</dd>
+        <dt>Effort</dt><dd>How much thinking Claude spends per reply. Higher is more thorough and more expensive.</dd>
+        <dt>Prompt caching</dt><dd>Reusing the unchanged start of each request (system prompt and tool definitions) across a loop's turns, which cuts cost.</dd>
+        <dt>Metric registry</dt><dd>One governed definition per metric, so every tool and every person computes it the same way.</dd>
+        <dt>Rate effect / mix effect</dt><dd>Whether a ratio moved because segments' own values changed, or because the weighting of segments changed.</dd>
+        <dt>Lift</dt><dd>A segment's share of a change divided by its share of the baseline. Near 1 means proportional; well above 1 means concentrated.</dd>
+        <dt>Planted scenario</dt><dd>An incident deliberately written into synthetic data so its true cause is known, making the agent's accuracy measurable.</dd>
+      </dl>
+    </section>
+
+    <footer>
+      Built as a learning project. Code: <a href="https://github.com/emmettbamford/metric-investigation-agent">github.com/emmettbamford/metric-investigation-agent</a>.
+    </footer>
+  </main>
+</div>
+</body>
+</html>
